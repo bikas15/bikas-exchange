@@ -76,3 +76,41 @@ button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible{ou
 .indicator-strip input{width:auto;min-height:auto;margin:0;accent-color:var(--amber)}
 .indicator-strip svg{width:100%;height:46px;margin-top:4px;background:none}
 .chart-toolbar{flex-wrap:wrap}
+
+.quote-board {
+  display: grid;
+  grid-template-columns: minmax(9rem, .8fr) minmax(0, 1.4fr);
+  gap: 16px;
+  align-items: center;
+  padding: 14px;
+  background: #101a26;
+  border: 1px solid #2b4052;
+  border-radius: 9px;
+}
+
+.quote-primary { display: grid; justify-items: start; gap: 5px; }
+.quote-primary .price { font-size: clamp(1.35rem, 2.5vw, 2rem); overflow-wrap: anywhere; }
+.quote-status {
+  padding: 3px 7px;
+  color: #b5c4d6;
+  background: #233346;
+  border-radius: 4px;
+  font-size: .65rem;
+  font-weight: 800;
+  letter-spacing: .08em;
+}
+.quote-status[data-state="live"] { color: #71f0c8; background: #163a35; }
+.quote-status[data-state="cached"] { color: #ffd582; background: #483519; }
+.quote-metrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px 12px;
+  margin: 0;
+}
+.quote-metrics dt { color: var(--muted); font-size: .72rem; }
+.quote-metrics dd { margin: 2px 0 0; font-weight: 650; font-variant-numeric: tabular-nums; }
+.quote-metrics dd:has(time[hidden])::after { content: '—'; }
+
+@media (max-width: 440px) {
+  .quote-board { grid-template-columns: 1fr; gap: 10px; }
+}
