@@ -37,9 +37,9 @@ http.createServer({ requestTimeout: 15000, headersTimeout: 10000 }, async (req, 
     return res.end('Forbidden');
   }
   if (req.url.startsWith('/api/sandbox/')) return sandbox(req, res);
-  const asset = assets.get(req.url);
+  const asset = assets.get(req.url.split('?', 1)[0]);
   if (asset) {
-    res.writeHead(200, { 'Content-Type': asset.type + '; charset=utf-8' });
+    res.writeHead(200, { 'Content-Type': asset.type + '; charset=utf-8', 'Cache-Control': 'no-cache' });
     return res.end(asset.body);
   }
   if (req.url !== '/api/markets') {
