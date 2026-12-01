@@ -1,6 +1,8 @@
 const source = 'CoinMarketCap';
 const feedUrl = 'https://pro-api.coinmarketcap.com';
 const listingsPath = '/v3/cryptocurrency/listings/latest';
+const demoPricePath = '/public-api/v2/simple/price';
+const demoCoinIds = '1,1027,5426,1839,52,74';
 const unavailableMessage = 'CoinMarketCap quotes are temporarily unavailable.';
 
 function normalizeMarkets(payload, now) {
@@ -10,9 +12,10 @@ function normalizeMarkets(payload, now) {
   const coins = payload.data.flatMap(coin => {
     if (!coin || !Number.isSafeInteger(coin.id) || typeof coin.name !== 'string'
         || typeof coin.symbol !== 'string') return [];
-    const quote = Array.isArray(coin.quote)
-      ? coin.quote.find(item => item?.symbol === 'USD')
-      : coin.quote?.USD;
+    const quotes = coin.quote ?? coin.quotes;
+    const quote = Array.isArray(quotes)
+      ? quotes.find(item => item?.symbol === 'USD')
+      : quotes?.USD;
     if (!Number.isFinite(quote?.price) || quote.price <= 0) return [];
     const time = Date.parse(quote.last_updated || coin.last_updated);
     return [{
@@ -40,8 +43,9 @@ function retryDelay(header, now) {
 export function createMarketFeed({ key, request = fetch, clock = Date.now } = {}) {
   const refreshMs = key ? 240_000 : 60_000;
   const maxQuoteAgeMs = refreshMs + 120_000;
-  const url = new URL((key ? '' : '/public-api') + listingsPath, feedUrl);
-  url.search = new URLSearchParams({ limit: '100', convert: 'USD' }).toString();
+  const url = new URL(key ? listingsPath : demoPricePath, feedUrl);
+  url.search = new URLSearchParams(key ? { limit: '100', convert: 'USD' }
+    : { id: demoCoinIds, convert: 'USD', include_all: 'true' }).toString();
   let cache;
   let pending;
   let nextFetch = 0;

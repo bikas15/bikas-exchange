@@ -6,7 +6,8 @@ function listing(time, quoteFormat = 'array') {
   const usd = { symbol: 'USD', price: 61000, volume_24h: 25, market_cap: 100,
     percent_change_24h: 3, last_updated: new Date(time).toISOString() };
   return Response.json({ status: { error_code: '0' }, data: [
-    { id: 1, name: 'Bitcoin', symbol: 'BTC', quote: quoteFormat === 'array' ? [usd] : { USD: usd } },
+    { id: 1, name: 'Bitcoin', symbol: 'BTC', ...(quoteFormat === 'array'
+      ? { quotes: [usd] } : { quote: { USD: usd } }) },
     { id: 2, name: 'Missing quote', symbol: 'N/A' },
   ] });
 }
@@ -16,8 +17,9 @@ test('loads keyless USD quotes and shares one upstream request across callers', 
   let calls = 0;
   const feed = createMarketFeed({ clock: () => time, request: async (url, options) => {
     calls++;
-    assert.equal(url.pathname, '/public-api/v3/cryptocurrency/listings/latest');
-    assert.equal(url.searchParams.get('limit'), '100');
+    assert.equal(url.pathname, '/public-api/v2/simple/price');
+    assert.equal(url.searchParams.get('id'), '1,1027,5426,1839,52,74');
+    assert.equal(url.searchParams.get('include_all'), 'true');
     assert.deepEqual(options.headers, {});
     return listing(time);
   } });
@@ -38,6 +40,7 @@ test('backs off for Retry-After and preserves stale authenticated quotes', async
   let calls = 0;
   const feed = createMarketFeed({ key: 'fixture-key', clock: () => now, request: async (url, options) => {
     assert.equal(url.pathname, '/v3/cryptocurrency/listings/latest');
+    assert.equal(url.searchParams.get('limit'), '100');
     assert.equal(options.headers['X-CMC_PRO_API_KEY'], 'fixture-key');
     calls++;
     return calls === 1 ? listing(time, 'object') : new Response(null, {
