@@ -7,7 +7,11 @@ const demo = [
 ].map(([id,name,symbol,price,change]) => ({id,name,symbol,price,change}));
 let coins = demo, selected = 1, mode = 'demo', feed = 'Simulated feed · updates every 5 seconds';
 let simulationPaused = false;
-let priceSource = '';
+let feedState = 'demo';
+let maxQuoteAgeMs = 180_000;
+const quoteIsFresh = quote => mode === 'demo' || (
+  feedState === 'live' && Number.isFinite(quote.updatedAt) && Date.now() - quote.updatedAt <= maxQuoteAgeMs
+);
 let marketPage = 0;
 const marketPageSize = 20;
 let marketSort = "rank";
@@ -39,6 +43,7 @@ function save() {
   catch { el('message').textContent = 'Browser storage unavailable. Orders last until reload.'; }
 }
 const usd = n => n.toLocaleString('en-US', {style:'currency',currency:'USD',maximumFractionDigits: n < 1 ? 8 : 2});
+const compactUsd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', notation: 'compact' });
 const coin = () => coins.find(c => c.id === selected) || coins[0];
 const available = (side, id) => {
   const w = wallet();
@@ -73,7 +78,7 @@ function orderTriggered(order, price) {
 function settle() {
   for (const order of wallet().orders) {
     const quote = coins.find(c => c.id === order.id);
-    if (order.status === 'Open' && quote?.price > 0 && orderTriggered(order, quote.price)) {
+    if (order.status === 'Open' && quote?.price > 0 && quoteIsFresh(quote) && orderTriggered(order, quote.price)) {
       fill(order, quote.price);
     }
   }
@@ -267,10 +272,22 @@ function render() {
   el('watch').textContent = watchlist.has(c.id) ? '★ Watching' : '☆ Watch coin';
   el('watch').setAttribute('aria-pressed', String(watchlist.has(c.id)));
   el('price').textContent = c.price > 0 ? usd(c.price) : 'Quote unavailable';
-  el('trade').disabled = !(c.price > 0) || (mode === 'cmc' && feed.includes('trading paused'));
-  el('change').textContent = c.change == null ? '—' : c.change.toFixed(2) + (priceSource === 'Kraken' ? '% · UTC day' : '% · 24h');
+  const freshQuote = quoteIsFresh(c);
+  el('trade').disabled = !(c.price > 0) || !freshQuote;
+  const quoteState = mode === 'cmc' && !freshQuote ? 'cached' : feedState;
+  el('quote-status').dataset.state = quoteState;
+  el('quote-status').textContent = { live: 'LIVE REFERENCE', cached: 'CACHED QUOTE', demo: 'SIMULATED' }[quoteState];
+  const timestamp = el('quote-time');
+  timestamp.hidden = !c.updatedAt;
+  if (c.updatedAt) {
+    const stamp = new Date(c.updatedAt);
+    timestamp.dateTime = stamp.toISOString();
+    timestamp.textContent = stamp.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  }
+  el('change').textContent = c.change == null ? '—' : c.change.toFixed(2) + '%';
   el('change').className = c.change >= 0 ? 'up' : 'down';
-  el('volume').textContent = c.volume ? '24h volume ' + usd(c.volume) : '';
+  el('volume').textContent = c.volume == null ? '—' : compactUsd.format(c.volume);
+  el('market-cap').textContent = c.marketCap == null ? '—' : compactUsd.format(c.marketCap);
   el('feed').textContent = feed;
   el('advance').hidden = el('pause').hidden = mode !== 'demo';
   markets(); draw(c); ledger(); estimate();
@@ -360,7 +377,10 @@ el('pause').onclick = () => {
 el('ticket').oninput = estimate;
 el('ticket').onsubmit = event => {
   event.preventDefault();
-  if (el('trade').disabled) return;
+  if (el('trade').disabled || !quoteIsFresh(coin())) {
+    render();
+    return;
+  }
   const c = coin();
   const side = el('side').value;
   const quantity = Number(el('quantity').value);
@@ -392,7 +412,6 @@ el('ticket').onsubmit = event => {
   el('quantity').value = '';
   ledger(); estimate();
 };
-let lastSnapshot;
 let marketRefreshMs = 5000;
 let refreshTimer;
 let stopped = false;
@@ -400,29 +419,32 @@ async function refresh() {
   try {
     const response = await fetch('/api/markets', {signal:AbortSignal.timeout(12000)});
     const data = await response.json();
-    if (!response.ok || !data.coins?.length) throw new Error(data.error || 'Feed unavailable');
+    if (Number.isFinite(data.refreshMs) && data.refreshMs > 0) marketRefreshMs = data.refreshMs;
+    if (!response.ok || !data.coins?.length) throw new Error('Price feed unavailable');
     coins = data.coins;
     if (mode !== 'cmc') el('quantity').value = '';
     mode = 'cmc';
     selected = coin().id;
-    priceSource = data.source;
-    marketRefreshMs = data.refreshMs;
-    feed = priceSource + ' · ' + new Date(data.time).toLocaleTimeString() + ' · updates every ' + marketRefreshMs / 1000 + 's';
-    if (data.time !== lastSnapshot) {
-      for (const c of coins) {
-        if (!(c.price > 0)) continue;
-        if (!history.has(c.id)) history.set(c.id, []);
-        const samples = history.get(c.id);
-        samples.push({ time: data.time, price: c.price });
-        if (samples.length > 1200) samples.shift();
-      }
-      lastSnapshot = data.time;
+    if (Number.isFinite(data.maxQuoteAgeMs)) maxQuoteAgeMs = data.maxQuoteAgeMs;
+    feedState = data.stale ? 'cached' : 'live';
+    feed = data.stale
+      ? 'CoinMarketCap · last available quotes · paper orders paused'
+      : 'CoinMarketCap · USD reference prices';
+    for (const c of coins) {
+      if (!Number.isFinite(c.updatedAt)) continue;
+      if (!history.has(c.id)) history.set(c.id, []);
+      const samples = history.get(c.id);
+      if (samples.at(-1)?.time >= c.updatedAt) continue;
+      samples.push({ time: c.updatedAt, price: c.price });
+      if (samples.length > 1200) samples.shift();
     }
-    if (data.stale) feed = priceSource + ' · cached prices · trading paused';
-    else settle();
-  } catch (error) {
-    if (mode === 'cmc') feed = priceSource + ' refresh failed · trading paused';
-    el('trade').disabled = mode === 'cmc';
+    if (!data.stale) settle();
+  } catch {
+    feedState = mode === 'cmc' ? 'cached' : 'demo';
+    feed = mode === 'cmc'
+      ? 'CoinMarketCap unavailable · last available quotes · paper orders paused'
+      : 'CoinMarketCap unavailable · showing simulation prices';
+    marketRefreshMs = Math.max(marketRefreshMs, 30_000);
   }
   if (stopped) return;
   render();
@@ -488,13 +510,20 @@ function MarketChart() {
       h("h1", {id: "pair"}),
       h("button", {id: "watch", type: "button"}, "☆ Watch coin")
     ),
-    h("div", {"className":"summary"},
-      h("span", {"className":"price","id":"price"}),
-      h("b", {"id":"change"}),
-      h("small", {"id":"volume"})
+    h("div", {className: "quote-board"},
+      h("div", {className: "quote-primary"},
+        h("span", {id: "quote-status", className: "quote-status", "data-state": "demo"}, "SIMULATED"),
+        h("strong", {id: "price", className: "price"}, "—")
+      ),
+      h("dl", {className: "quote-metrics"},
+        h("div", null, h("dt", null, "24h change"), h("dd", {id: "change"})),
+        h("div", null, h("dt", null, "24h volume"), h("dd", {id: "volume"})),
+        h("div", null, h("dt", null, "Market cap"), h("dd", {id: "market-cap"})),
+        h("div", null, h("dt", null, "Quote time"), h("dd", null, h("time", {id: "quote-time", hidden: true})))
+      )
     ),
     h("div", {className: "chart-toolbar"},
-      h("span", null, "OHLC · SESSION SAMPLES"),
+      h("span", null, "SESSION CANDLES"),
       h("span", {id: "chart-samples"}),
       h("select", {id: "candle-interval", "aria-label": "Candle timeframe", defaultValue: "5"},
         ...[[5,"5m"],[15,"15m"],[60,"1h"]].map(([value,label]) => h("option", {key:value,value},label))

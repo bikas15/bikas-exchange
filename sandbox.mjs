@@ -1,9 +1,13 @@
 import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const storage = new DatabaseSync(process.env.BIKAS_DB_PATH || fileURLToPath(new URL('./sandbox.sqlite', import.meta.url)));
-const secureCookie = (process.env.BIKAS_PUBLIC_URL || process.env.RENDER_EXTERNAL_URL) ? '; Secure' : '';
+const volumePath = process.env.RAILWAY_VOLUME_MOUNT_PATH;
+const dbPath = process.env.BIKAS_DB_PATH || (volumePath ? join(volumePath, 'sandbox.sqlite')
+  : fileURLToPath(new URL('./sandbox.sqlite', import.meta.url)));
+const storage = new DatabaseSync(dbPath);
+const secureCookie = (process.env.BIKAS_PUBLIC_URL || process.env.RENDER_EXTERNAL_URL || process.env.RAILWAY_PUBLIC_DOMAIN) ? '; Secure' : '';
 storage.exec('CREATE TABLE IF NOT EXISTS snapshot (id INTEGER PRIMARY KEY, body TEXT NOT NULL)');
 const getSnapshot = storage.prepare('SELECT body FROM snapshot WHERE id = 1');
 const putSnapshot = storage.prepare('INSERT OR REPLACE INTO snapshot (id, body) VALUES (1, ?)');
